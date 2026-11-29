@@ -42,6 +42,7 @@ public class Cultivation extends JavaPlugin implements SlimefunAddon {
         getLogger().info("          Cultivation Legacy            ");
         getLogger().info("   Originally by Sefiraat and J3fftw    ");
         getLogger().info("########################################");
+        getLogger().info("✦ 🌱 Loading Cultivation Legacy... ✦ | Maintained by wickidcow");
 
         saveDefaultConfig();
         this.configManager = new ConfigManager();
