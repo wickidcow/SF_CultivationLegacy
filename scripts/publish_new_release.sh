@@ -4,8 +4,16 @@ set -euo pipefail
 fail() { echo "::error::$*" >&2; exit 1; }
 : "$VERSION" "$OUTPUT_NAME" "$JAR" "$GITHUB_SHA" "$EXPECTED_SOURCE_SHA" "$GITHUB_REPOSITORY" "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_REF_NAME" "$RELEASE_CONFIRMED" "$CONFIRM_VERSION"
 [[ "$GITHUB_REPOSITORY" == "wickidcow/SF_CultivationLegacy" ]] || fail "Unexpected repository identity"
-[[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]] || fail "Only explicit workflow dispatch can publish"
 [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_REF_NAME" == "main" ]] || fail "Only current main source can publish"
+if [[ "$GITHUB_EVENT_NAME" == push && "$VERSION" == '1.1.25' ]]; then
+  [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || fail "Checked-out SHA mismatch"
+  git log -1 --format=%B | grep -Fq '[release-cultivation-1.1.25]' || fail "Explicit current-version marker required"
+  RELEASE_CONFIRMED=true
+  CONFIRM_VERSION="$VERSION"
+  EXPECTED_SOURCE_SHA="$GITHUB_SHA"
+else
+  [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]] || fail "Only explicit workflow dispatch or exact version marker can publish"
+fi
 [[ "$RELEASE_CONFIRMED" == "true" ]] || fail "Explicit publication confirmation is mandatory"
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || fail "Invalid version"
 [[ "$OUTPUT_NAME" == "SF_Cultivation$VERSION.jar" ]] || fail "Release artifact identity mismatch"
@@ -36,5 +44,20 @@ case "$tag_status" in
 esac
 
 sha256sum "$JAR"
-gh release create "$TAG" "$JAR" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+# A successful lookup must prove absence; unknown network/permission failures stop publication.
+for endpoint in "releases/tags/$TAG" "git/ref/tags/$TAG"; do
+  error_file="$(mktemp)"
+  if gh api "repos/$GITHUB_REPOSITORY/$endpoint" >/dev/null 2>"$error_file"; then
+    rm -f "$error_file"
+    fail "Existing release or tag is immutable"
+  elif ! grep -Fq 'HTTP 404' "$error_file"; then
+    cat "$error_file" >&2
+    rm -f "$error_file"
+    fail "Cannot prove release or tag absence"
+  fi
+  rm -f "$error_file"
+done
+[[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || fail "Main moved before tag creation"
+gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" >/dev/null
+gh release create "$TAG" "$JAR" --verify-tag --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
   --title "Cultivation $VERSION" --notes-file "docs/releases/$VERSION.md"

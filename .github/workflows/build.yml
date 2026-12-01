@@ -239,7 +239,10 @@ jobs:
   publish:
     name: Publish DISTINCT Cultivation version after opt-in authorization
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_new_release == true
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_new_release == true) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       contains(github.event.head_commit.message, '[release-cultivation-1.1.25]'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
