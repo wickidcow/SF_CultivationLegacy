@@ -33,6 +33,9 @@ class ImmutableCultivationReleaseTest(unittest.TestCase):
             " print(os.environ['GITHUB_SHA'] if os.environ.get('TEST_MOVED_MAIN')!='true' else 'b'*40);sys.exit(0)\n"
             "if args[:2]==['release', 'view']:sys.exit(0 if os.environ.get('TEST_EXISTING_RELEASE')=='true' else 1)\n"
             "if args[:2]==['release', 'create']:sys.exit(0)\n"
+            "if args[:2]==['api','--method']:sys.exit(0 if args[2]=='POST' else 97)\n"
+            "if args[0]=='api' and ('/releases/tags/' in args[1] or '/git/ref/tags/' in args[1]):\n"
+            " print('HTTP '+os.environ.get('TEST_ABSENCE_STATUS','404'),file=sys.stderr);sys.exit(1)\n"
             "sys.exit(98)\n", encoding="utf-8")
         gh.chmod(0o755)
         git = root / "git"
@@ -40,6 +43,8 @@ class ImmutableCultivationReleaseTest(unittest.TestCase):
             "#!/usr/bin/env python3\n"
             "import os, sys\n"
             "with open(os.environ['TEST_LOG'], 'a') as f:f.write('git '+' '.join(sys.argv[1:])+'\\n')\n"
+            "if sys.argv[1]=='rev-parse':print(os.environ.get('TEST_LOCAL_SHA',os.environ['GITHUB_SHA']));sys.exit(0)\n"
+            "if sys.argv[1]=='log':print(os.environ.get('TEST_MARKER',''));sys.exit(0)\n"
             "sys.exit(128 if os.environ.get('TEST_TAG_NETWORK_FAIL')=='true' else (0 if os.environ.get('TEST_EXISTING_TAG')=='true' else 2))\n",
             encoding="utf-8")
         git.chmod(0o755)
@@ -119,6 +124,33 @@ class ImmutableCultivationReleaseTest(unittest.TestCase):
         self.jar.unlink()
         result, commands=self.invoke()
         self.assertNotEqual(result.returncode,0)
+
+    def marker_fixture(self):
+        self.jar = self.cwd / "dist/SF_Cultivation1.1.25.jar"
+        with ZipFile(self.jar, "w") as out:
+            out.writestr("plugin.yml", "name: Cultivation\nversion: '1.1.25'\n")
+        (self.cwd / "docs/releases/1.1.25.md").write_text("Test notes.\n")
+        self.env.update(GITHUB_EVENT_NAME="push", VERSION="1.1.25",
+                        OUTPUT_NAME=self.jar.name, JAR="dist/"+self.jar.name,
+                        RELEASE_CONFIRMED="", CONFIRM_VERSION="", EXPECTED_SOURCE_SHA="",
+                        TEST_MARKER="[release-cultivation-1.1.25]")
+
+    def test_explicit_current_version_marker(self):
+        self.marker_fixture()
+        result, commands = self.invoke()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(1, sum("api --method POST" in x for x in commands))
+        self.assertEqual(1, sum("release create" in x and "--verify-tag" in x for x in commands))
+
+    def test_marker_rejects_stale_or_unmarked_or_unknown_absence(self):
+        self.marker_fixture()
+        for override in ({"TEST_MARKER": ""}, {"TEST_LOCAL_SHA": "b"*40},
+                         {"TEST_MOVED_MAIN":"true"}, {"TEST_ABSENCE_STATUS":"403"}):
+            with self.subTest(override=override):
+                if self.log.exists(): self.log.unlink()
+                result, commands = self.invoke(**override)
+                self.assertNotEqual(0, result.returncode)
+                self.assertFalse(any("release create" in x or "api --method POST" in x for x in commands))
 
 if __name__=="__main__":
     unittest.main()
